@@ -1,4 +1,19 @@
-# 洪水场次划分 · Rust
+# R 数据操作与洪水场次划分 · Rust
+
+## R → Rust 的迁移接口
+
+通用 R 代码迁移使用 `r` 模块：Polars 列式后端加 R 行为适配，支持按列名操作、
+新增列、分组和 `NA/NaN`。已用真实 R 验收 40 个接口案例，详见
+[R_COMPAT.md](R_COMPAT.md) 的语法对照、缺测规则和兼容范围。
+
+```sh
+cargo run --features r-compat --example r_pipeline
+cargo test --features r-compat --all-targets
+```
+
+该功能按需启用；只调用洪水划分核心时，可以使用下面的默认构建。
+
+## 洪水划分核心
 
 先用一个小的通用表格层表达筛选、分组、汇总，再实现
 [`R/flood_divide.R`](../R/flood_divide.R) 的两轮洪水划分。
@@ -13,9 +28,11 @@ cargo test --all-targets
 cargo run --example divide
 ```
 
-## 表格与管道
+## 洪水核心使用的强类型行表
 
-`Table<T>` 的每行是一个 Rust 结构体或元组。调用方法即可衔接管道：
+`Table<T>` 的每行是一个 Rust 结构体或元组，服务于已验收的洪水核心。
+它与 R 常用函数使用相近的动词；通用列语义由上面的 `r::Frame` 提供。
+调用方法即可衔接管道：
 
 ```rust
 use hydrofloods::table::Table;

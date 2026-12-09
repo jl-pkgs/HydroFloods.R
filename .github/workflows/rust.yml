@@ -27,3 +27,17 @@ jobs:
       - run: cargo +stable clippy --all-targets -- -D warnings
       - run: cargo +stable test --all-targets
       - run: cargo +stable run --example divide
+
+  r-compat:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - run: cargo +stable clippy --features r-compat --all-targets -- -D warnings
+      - run: cargo +stable test --features r-compat --all-targets
+      - run: cargo +stable run --features r-compat --example r_pipeline
