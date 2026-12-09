@@ -1,0 +1,10 @@
+[package]
+name = "hydrofloods"
+version = "0.1.0"
+edition = "2021"
+description = "Flood-event division with small, typed table pipelines"
+license = "MIT"
+repository = "https://github.com/jl-pkgs/HydroFloods.R"
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }

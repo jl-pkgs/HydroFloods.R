@@ -4,6 +4,7 @@
 ^scripts
 ^apps
 ^src
+^rust$
 ^docs
 ^test
 ^OUTPUT
