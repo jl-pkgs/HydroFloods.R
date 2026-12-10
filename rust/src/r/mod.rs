@@ -10,6 +10,11 @@ pub use polars::prelude::{
 
 #[macro_export]
 macro_rules! data_table {
+    ($($name:ident = $values:expr),+ $(,)?) => {
+        $crate::r::__df!($(
+            stringify!($name).strip_prefix("r#").unwrap_or(stringify!($name)) => $values
+        ),+).map($crate::r::Frame::new)
+    };
     ($($tokens:tt)*) => { $crate::r::__df!($($tokens)*).map($crate::r::Frame::new) };
 }
 

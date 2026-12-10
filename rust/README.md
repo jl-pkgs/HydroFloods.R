@@ -2,9 +2,24 @@
 
 ## R → Rust 的迁移接口
 
-通用 R 代码迁移使用 `r` 模块：Polars 列式后端加 R 行为适配，支持按列名操作、
-新增列、分组和 `NA/NaN`。已用真实 R 验收 40 个接口案例，详见
+通用 R 代码迁移使用 `r!` / `dt!`：直接写列名、命名赋值和管道，展开到
+Polars 列式后端及 R 行为适配层。已用真实 R 验收 40 个接口案例，详见
 [R_COMPAT.md](R_COMPAT.md) 的语法对照、缺测规则和兼容范围。
+
+```rust
+use hydrofloods::{data_table, r};
+
+let d = data_table!(site = ["A", "A", "B"], Q = [1.0, 5.0, 9.0])?;
+let result = r!(d
+    |> filter(Q > 2)
+    |> mutate(Q2 = Q * 2)
+    |> group_by(site)
+    |> summarise(Q_max = max(Q), Q_mean = mean(Q2))
+).collect()?;
+```
+
+宏内裸名称指列，外部变量用 `@q_min`，复杂外部表达式用 `@(config.q_min)`。
+`max(Q)` 默认保留缺测；需要忽略时写 `max(Q, na_rm = true)`。
 
 ```sh
 cargo run --features r-compat --example r_pipeline

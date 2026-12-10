@@ -1,6 +1,6 @@
 use polars::prelude::{self as pl, *};
 use std::{
-    ops::{Add, BitAnd, BitOr, Div, Mul, Not, Sub},
+    ops::{Add, BitAnd, BitOr, Div, Mul, Neg, Not, Sub},
     sync::Arc,
 };
 
@@ -320,6 +320,13 @@ impl Not for RExpr {
     type Output = RExpr;
     fn not(self) -> Self::Output {
         self.map(|x, s| Ok(logical(x, s)?.not()))
+    }
+}
+
+impl Neg for RExpr {
+    type Output = RExpr;
+    fn neg(self) -> Self::Output {
+        self.map(|x, s| Ok(-numeric(x, s)?))
     }
 }
 

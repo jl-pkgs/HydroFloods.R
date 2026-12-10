@@ -1,20 +1,20 @@
 # data.table / dplyr → Rust
 
-迁移入口是 `hydrofloods::r`。底层使用 Polars 的列式 DataFrame，外层补齐本页列出的
-R 行为规则。字段按名称操作，能够新增列；输入用 `data_table!`，输出用 `collect()`。
+日常迁移使用 `r!` 管道和 `dt!` 汇总；底层是 `hydrofloods::r` 的列式接口。
+宏只在编译时展开为已有操作，不改变数值计算。输入用 `data_table!`，输出用 `collect()`。
 
 这是一份有明确范围和真实 R 对照的接口，不是 R 解释器或两个 R 包的完整复刻。
-R 原文件还需要翻译成 Rust 表达式；接口保留其处理顺序和主要动词。
+R 原文件仍需翻译；常用列名、运算符和动词可以保留，兼容边界见下文。
 
 ## 1. 同一段代码如何翻译
 
 R：
 
 ```r
-d %>%
-  filter(Q > 2) %>%
-  mutate(Q2 = Q * 2, Q3 = Q2 + 1) %>%
-  group_by(site) %>%
+d |>
+  filter(Q > 2) |>
+  mutate(Q2 = Q * 2, Q3 = Q2 + 1) |>
+  group_by(site) |>
   summarise(n = n(), Q_max = max(Q, na.rm = TRUE),
             Q3_mean = mean(Q3, na.rm = TRUE), .groups = "drop")
 ```
@@ -22,23 +22,20 @@ d %>%
 Rust：
 
 ```rust
-use hydrofloods::{data_table, r::*};
+use hydrofloods::{data_table, r};
 
 let d = data_table!(
-    "site" => ["B", "A", "A", "B", "C"],
-    "Q" => [Some(1.0), Some(5.0), None, Some(f64::NAN), Some(9.0)],
+    site = ["B", "A", "A", "B", "C"],
+    Q = [Some(1.0), Some(5.0), None, Some(f64::NAN), Some(9.0)],
 )?;
-let result = d
-    .filter(col("Q").gt(2.0))
-    .mutate([("Q2", col("Q") * 2.0), ("Q3", col("Q2") + 1.0)])
-    .group_by(["site"])
-    .summarise([
-        ("n", n()),
-        ("Q_max", max(col("Q"), true)),
-        ("Q3_mean", mean(col("Q3"), true)),
-    ])
-    .ungroup()
-    .collect()?;
+let result = r!(d
+    |> filter(Q > 2)
+    |> mutate(Q2 = Q * 2, Q3 = Q2 + 1)
+    |> group_by(site)
+    |> summarise(n = n(), Q_max = max(Q, na_rm = true),
+                 Q3_mean = mean(Q3, na_rm = true))
+    |> ungroup()
+).collect()?;
 ```
 
 结果为两行，依次是 `A: n=1,Q_max=5,Q3_mean=11` 和
@@ -51,32 +48,55 @@ DT[Q > 2, .(Q_max = max(Q, na.rm = TRUE)), by = site]
 ```
 
 ```rust
-d.dt(col("Q").gt(2.0), [("Q_max", max(col("Q"), true))], ["site"])
- .collect()?;
+use hydrofloods::dt;
+
+dt!(d, Q > 2, [Q_max = max(Q, na_rm = true)], by = site).collect()?;
 ```
 
-`dt(i, j, by)` 当前用于按组的单行汇总；无分组的向量 `j` 使用 `.j(...)`。
+`dt!` 当前用于按组的单行汇总，多个分组键写 `by = (site, year)`，也支持 `keyby`。
+无分组的向量 `j` 使用 `r!(d |> j(delta = diff(Q)))`。
+
+### 列与外部变量
+
+普通裸名称表示列；`@name` 或 `@(Rust表达式)` 表示外部值。这样同名列与变量不会混淆：
+
+```rust
+let q_min = 2.0;
+let result = r!(d |> filter(Q > @q_min)).collect()?;
+// 结构体字段或其他 Rust 运算：filter(Q > @(config.q_min))。
+```
+
+非标准列名可写 `col("Q obs")`，选择和分组也允许字符串名称。
+宏外仍可使用原来的显式方法，适合动态构造列名和查询。
+
+宏内 `+ - * /`、比较、`! & |` 使用 **R 的优先级**，例如
+`Q > 2 & P > 0` 和 `!Q > 2` 分别表示 `(Q > 2) & (P > 0)` 和 `!(Q > 2)`。
+不支持的语法直接报编译错误；`&&/||` 的标量短路行为不映射成逐行逻辑。
+`true/false`、`TRUE/FALSE`、`Inf/NaN` 可作常量；`NA`、`NA_real_` 等缺测常量
+及 `NULL` 暂不解析。输入缺测仍用 `None`，检查缺测用 `is_na`。
+若真实列名恰好为 `NA`，用 `col("NA")` 明确引用。
 
 ## 2. 已对接的操作
 
-| R 写法 | Rust 写法 | 已处理的语义 |
+| R 写法 | `r!` 内写法 | 已处理的语义 |
 |---|---|---|
-| `data.table(...)` | `data_table!("Q" => values, ...)` | 列名、混合类型、等长列 |
-| `filter(Q > 2)` / `DT[Q > 2]` | `.filter(col("Q").gt(2.0))` | 仅保留 TRUE，逻辑 NA 丢弃 |
-| `select(P, Q)` | `.select(["P", "Q"])` | 重排、检查列名、保留必要分组键 |
-| `select(any_of(x))` | `.select_any(x)` | 忽略不存在的名称 |
-| `mutate(Q2=Q*2)` | `.mutate([("Q2", col("Q")*2.0)])` | 新增列、顺序求值、修改列保留位置 |
-| `DT[, :=(Q=Q+1,Q2=Q*2)]` | `.assign([("Q", col("Q")+1.0),("Q2",col("Q")*2.0)])` | 一次批量赋值的 RHS 读取原列 |
-| `mutate(P=NULL)` | `.drop(["P"])` | 删除普通列；删除分组键前先 ungroup |
-| `rename(Q_obs=Q)` | `.rename([("Q_obs","Q")])` | 新名在前，同时更新分组键元数据 |
-| `mutate(...,.before=Q)` | `.mutate(...).relocate_before([新列],"Q")` | 按指定位置放列；也有 relocate_after |
-| `group_by(site)` | `.group_by(["site"])` | 汇总结果按键升序，字符按 C 顺序 |
-| `DT[,j,by=site]` | `.by(["site"]).summarise(...)` | 按键首次出现顺序输出 |
-| `DT[,j,keyby=site]` | `.keyby(["site"]).summarise(...)` | 键升序，缺测键在前 |
-| `summarise(...)` | `.summarise([("name",expr),...])` | 每组一行；dplyr 默认去掉最后一层分组 |
-| `ungroup()` | `.ungroup()` | 移除分组元数据 |
-| `arrange(site,desc(Q))` | `.arrange([asc("site"),desc("Q")])` | NA/NaN 稳定置后，升降序都一样 |
-| `%>% f` | `.pipe(f)` | 传入任意 Rust 函数 |
+| `data.table(Q=values)` | 宏外 `data_table!(Q = values)` | 列名、混合类型、等长列 |
+| `filter(Q > 2)` / `DT[Q > 2]` | `filter(Q > 2)` | 仅保留 TRUE，逻辑 NA 丢弃 |
+| `select(P, Q)` | `select(P, Q)` | 重排、检查列名、保留必要分组键 |
+| `select(any_of(c("P","Q")))` | `select_any(P, Q)` | 忽略不存在的名称 |
+| `mutate(Q2=Q*2)` | `mutate(Q2 = Q * 2)` | 新增列、顺序求值、修改列保留位置 |
+| `DT[, :=(Q=Q+1,Q2=Q*2)]` | `assign(Q = Q + 1, Q2 = Q * 2)` | 一次批量赋值的 RHS 读取原列 |
+| `mutate(P=NULL)` | `drop(P)` | 删除普通列；删除分组键前先 ungroup |
+| `rename(Q_obs=Q)` | `rename(Q_obs = Q)` | 新名在前，同时更新分组键元数据 |
+| `group_by(site)` | `group_by(site)` | 汇总结果按键升序，字符按 C 顺序 |
+| `DT[,j,by=site]` | `by(site) |> summarise(...)` | 按键首次出现顺序输出 |
+| `DT[,j,keyby=site]` | `keyby(site) |> summarise(...)` | 键升序，缺测键在前 |
+| `summarise(...)` | `summarise(name = expr, ...)` | 每组一行；dplyr 默认去掉最后一层分组 |
+| `ungroup()` | `ungroup()` | 移除分组元数据 |
+| `arrange(site,desc(Q))` | `arrange(site, desc(Q))` | NA/NaN 稳定置后，升降序都一样 |
+
+需要动态列名、`.before/.after` 或任意 Rust 函数时，继续使用
+`Frame::select`、`relocate_before/relocate_after`、`pipe` 等显式方法；两种写法可以衔接。
 
 分组 `mutate/filter/lag` 按组计算后回填原始行位置。
 同一次 `mutate` 修改分组键时，后续表达式仍使用调用前的组；下一次调用采用新分组。
@@ -84,22 +104,23 @@ d.dt(col("Q").gt(2.0), [("Q_max", max(col("Q"), true))], ["site"])
 
 ## 3. 表达式与缺测
 
-| R | Rust |
+| R | `r!` / `dt!` 内写法 |
 |---|---|
-| 列 `Q` | `col("Q")` |
-| 数值/字符串常量 | `lit(value)`；算术右侧可直接写 `2.0` |
-| `Q > x`, `Q != x` | `.gt(x)`, `.ne(x)`；另有 eq/ge/lt/le |
-| `+ - * /`, `& \| !` | 同名运算符；`/` 使用浮点除法 |
-| `is.na(Q)`, `is.nan(Q)` | `is_na(col("Q"))`, `is_nan(col("Q"))` |
-| `sum(Q,na.rm=TRUE)` | `sum(col("Q"), true)` |
-| `mean(Q)` | `mean(col("Q"), false)`；min/max 同理 |
+| 列 `Q` | `Q` |
+| 外部变量 `q_min` | `@q_min`；复杂 Rust 表达式用 `@(expr)` |
+| 数值/字符串常量 | 直接写 `2.0`、`"A"` |
+| `Q > x`, `Q != x` | `Q > x`、`Q != x`（x 是列）；外部值写 `@x` |
+| `+ - * /`, `& \| !` | 同名运算符及 R 优先级；`/` 使用浮点除法 |
+| `is.na(Q)`, `is.nan(Q)` | `is_na(Q)`、`is_nan(Q)` |
+| `sum(Q,na.rm=TRUE)` | `sum(Q, na_rm = true)` |
+| `mean(Q)` | `mean(Q)`；默认不删除缺测，sum/min/max 同理 |
 | `n()` / `.N` | `n()` |
-| `lag(Q,n=1)` / `shift(Q)` | `lag(col("Q"), 1)` |
-| `lead(Q,n=1)` | `lead(col("Q"), 1)` |
-| `lag(Q,n=2,default=0)` | `lag_default(col("Q"), 2, lit(0.0))` |
-| `diff(Q)` | `diff(col("Q"), 1)`，长度会缩短 |
-| `cumsum(Q)` | `cumsum(col("Q"))` |
-| `paste(id,collapse=":")` | `paste(col("id"), ":")`，字符串/整数用途已验证 |
+| `lag(Q,n=1)` / `shift(Q)` | `lag(Q)` 或 `lag(Q, n = 1)` |
+| `lead(Q,n=1)` | `lead(Q)` 或 `lead(Q, n = 1)` |
+| `lag(Q,n=2,default=0)` | `lag(Q, n = 2, default = 0)` |
+| `diff(Q)` | `diff(Q)`，长度会缩短 |
+| `cumsum(Q)` | `cumsum(Q)` |
+| `paste(id,collapse=":")` | `paste(id, collapse = ":")`，字符串/整数用途已验证 |
 
 `None` 保存 R 的 `NA`，`Some(f64::NAN)` 保存 `NaN`。
 `is_na` 同时识别二者，`is_nan` 只识别后者。它们参与比较时均产生逻辑 NA。
@@ -116,12 +137,16 @@ d.dt(col("Q").gt(2.0), [("Q_max", max(col("Q"), true))], ["site"])
   `summarise(total=sum(Q,na.rm=TRUE), twice=total*2)` 对应：
 
   ```rust
-  .summarise([("total", sum(col("Q"), true))])
-  .ungroup()
-  .mutate([("twice", col("total") * 2.0)])
+  r!(d
+      |> summarise(total = sum(Q, na_rm = true))
+      |> ungroup()
+      |> mutate(twice = total * 2)
+  )
   ```
 
 - **数值类型**：统计归约和 cumsum 使用 Float64，计数使用 Polars 的整型。
+  `r!`/`dt!` 表达式内无后缀整数常量（例如 `Q + 2` 中的 `2`）按 R 默认 numeric 转为 Float64；
+  显式后缀 `2i32/2i64` 保留所选整数类型。lag/diff 的步长参数仍使用整数。
   对照保证有效数值与缺测状态，允许机器整型宽度不同。
   整数加减乘的溢出警告/NA、R/vctrs 的全部类型转换、NaN 的二进制载荷不在本轮契约内。
 - **data.table 优化器**：基础统计表达式采用本次 base R/dplyr 的规则。
@@ -142,10 +167,13 @@ d.dt(col("Q").gt(2.0), [("Q_max", max(col("Q"), true))], ["site"])
 cargo run --features r-compat --example r_pipeline
 cargo test --features r-compat --all-targets
 cargo clippy --features r-compat --all-targets -- -D warnings
+cargo test -p hydrofloods-macros
 ```
 
 `tests/r_semantics.rs` 对照 **40 个真实 R 案例**，逐项检查单元格、NA/NaN/Inf、
 行列顺序、空表结构和分组元数据；另有错误与边界回归。
+`tests/r_syntax.rs` 验证宏的运算优先级、外部值、顺序赋值、分组及缺测规则，
+宏 crate 的测试检查不支持的语法能否明确报错。
 版本记录为 R 4.6.2、dplyr 1.2.1、data.table 1.18.6.1。
 
 原 R 生成脚本和输出均随代码保存：
@@ -167,3 +195,4 @@ cargo test --features r-compat --test r_semantics
 - [dplyr arrange](https://dplyr.tidyverse.org/reference/arrange.html)
 - [data.table assignment](https://rdatatable.gitlab.io/data.table/reference/assign.html)
 - [Polars 0.55.2](https://docs.rs/polars/0.55.2/polars/)
+- [R 运算符优先级](https://stat.ethz.ch/R-manual/R-devel/library/base/html/Syntax.html)

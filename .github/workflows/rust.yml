@@ -38,6 +38,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install stable --profile minimal --component clippy
-      - run: cargo +stable clippy --features r-compat --all-targets -- -D warnings
-      - run: cargo +stable test --features r-compat --all-targets
+      - run: cargo +stable clippy --workspace --features r-compat --all-targets -- -D warnings
+      - run: cargo +stable test --workspace --features r-compat --all-targets
       - run: cargo +stable run --features r-compat --example r_pipeline
