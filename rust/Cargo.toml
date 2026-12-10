@@ -7,12 +7,11 @@ license = "MIT"
 repository = "https://github.com/jl-pkgs/HydroFloods.R"
 
 [features]
-r-compat = ["dep:polars", "dep:hydrofloods-macros"]
+r-compat = ["dep:dplyr"]
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
-hydrofloods-macros = { path = "macros", optional = true }
-polars = { version = "=0.55.2", optional = true, default-features = false, features = ["lazy", "fmt", "cum_agg", "diff", "strings", "dtype-date", "dtype-datetime", "temporal", "concat_str"] }
+dplyr = { git = "https://github.com/kongdd/dplyr.rs", rev = "f97ace88eae5216c9ad5866f605c68c6a81830e7", optional = true }
 
 [profile.dev]
 debug = 0
@@ -20,7 +19,3 @@ debug = 0
 [[example]]
 name = "r_pipeline"
 required-features = ["r-compat"]
-
-[workspace]
-members = ["macros"]
-resolver = "2"

@@ -2,24 +2,28 @@
 
 ## R → Rust 的迁移接口
 
-通用 R 代码迁移使用 `r!` / `dt!`：直接写列名、命名赋值和管道，展开到
-Polars 列式后端及 R 行为适配层。已用真实 R 验收 40 个接口案例，详见
-[R_COMPAT.md](R_COMPAT.md) 的语法对照、缺测规则和兼容范围。
+通用 data.table / dplyr 接口已迁至独立库
+[**dplyr.rs**](https://github.com/kongdd/dplyr.rs)，由该库维护列式后端、R 行为适配层和
+语义对照测试。HydroFloods 的 `r-compat` 功能通过可选依赖重导出 `R!`、`dt!` 和
+`data_table!`；详细语法与兼容范围见 [R_COMPAT.md](R_COMPAT.md) 的文档入口。
 
 ```rust
-use hydrofloods::{data_table, r};
+use hydrofloods::{data_table, R};
 
 let d = data_table!(site = ["A", "A", "B"], Q = [1.0, 5.0, 9.0])?;
-let result = r!(d
+let result = R! {
+    d
     |> filter(Q > 2)
     |> mutate(Q2 = Q * 2)
     |> group_by(site)
     |> summarise(Q_max = max(Q), Q_mean = mean(Q2))
-).collect()?;
+}.collect()?;
 ```
 
 宏内裸名称指列，外部变量用 `@q_min`，复杂外部表达式用 `@(config.q_min)`。
 `max(Q)` 默认保留缺测；需要忽略时写 `max(Q, na_rm = true)`。
+既有 `hydrofloods::r::Frame` 等显式调用继续可用，旧 `r!(...)` 宏入口统一改为 `R! { ... }`。
+新的通用 R 迁移项目可以直接依赖独立库并使用 `use dplyr::*;`。
 
 ```sh
 cargo run --features r-compat --example r_pipeline
