@@ -1,0 +1,21 @@
+[package]
+name = "hydrofloods"
+version = "0.1.0"
+edition = "2021"
+description = "Flood-event division with small, typed table pipelines"
+license = "MIT"
+repository = "https://github.com/jl-pkgs/HydroFloods.R"
+
+[features]
+r-compat = ["dep:dplyr"]
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+dplyr = { git = "https://github.com/kongdd/dplyr.rs", rev = "f97ace88eae5216c9ad5866f605c68c6a81830e7", optional = true }
+
+[profile.dev]
+debug = 0
+
+[[example]]
+name = "r_pipeline"
+required-features = ["r-compat"]
